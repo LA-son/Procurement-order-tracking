@@ -11,10 +11,11 @@ from matplotlib.backends.backend_tkagg import FigureCanvasTkAgg, NavigationToolb
 from matplotlib.figure import Figure
 import matplotlib.dates as mdates
 
+# 1. NEW: Rearranged the order so "Phương thức VC" and "T/g SX" are right below "Hàng hóa"
 COLUMNS = (
-    "ID", "Ngày đặt", "Nhà CC", "Hàng hóa", "Xuất xứ", "Cho khách", "Phương thức VC", 
+    "ID", "Ngày đặt", "Nhà CC", "Hàng hóa", "Phương thức VC", "T/g SX", "Xuất xứ", "Cho khách", 
     "CO", "CQ", "Tên khai", "Tem NK", "BOL", "INV", "Ảnh", 
-    "% thanh toán", "T/g SX", "Ước ngày xong hàng", "Trạng thái", "Ảnh thùng", "Shipping mark", "Số vận đơn"
+    "% thanh toán", "Ước ngày xong hàng", "Trạng thái", "Ảnh thùng", "Shipping mark", "Số vận đơn"
 )
 
 CHECKBOX_COLUMNS = ["CO", "CQ", "Tên khai", "Tem NK", "BOL", "INV", "Ảnh", "Ảnh thùng", "Shipping mark"]
@@ -108,8 +109,6 @@ class ProcurementApp:
         self.notebook.bind("<<NotebookTabChanged>>", self.on_tab_changed)
 
         self.current_form_window = None
-
-        # BUG FIX: Re-added the form variables tracking dictionaries
         self.form_vars = {}
         self.form_widgets = {}
 
