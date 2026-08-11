@@ -11,11 +11,10 @@ from matplotlib.backends.backend_tkagg import FigureCanvasTkAgg, NavigationToolb
 from matplotlib.figure import Figure
 import matplotlib.dates as mdates
 
-# 1. NEW: Rearranged the order so "Phương thức VC" and "T/g SX" are right below "Hàng hóa"
 COLUMNS = (
-    "ID", "Ngày đặt", "Nhà CC", "Hàng hóa", "Phương thức VC", "T/g SX", "Xuất xứ", "Cho khách", 
+    "ID", "Ngày đặt", "Nhà CC", "Hàng hóa", "Phương thức VC", "T/g SX", "Ước ngày xong hàng", "Xuất xứ", "Cho khách", 
     "CO", "CQ", "Tên khai", "Tem NK", "BOL", "INV", "Ảnh", 
-    "% thanh toán", "Ước ngày xong hàng", "Trạng thái", "Ảnh thùng", "Shipping mark", "Số vận đơn"
+    "% thanh toán", "Trạng thái", "Ảnh thùng", "Shipping mark", "Số vận đơn"
 )
 
 CHECKBOX_COLUMNS = ["CO", "CQ", "Tên khai", "Tem NK", "BOL", "INV", "Ảnh", "Ảnh thùng", "Shipping mark"]
@@ -194,18 +193,23 @@ class ProcurementApp:
             if val == "" or val == "☐": return "\uffff" if not reverse else "" 
 
             if col in CHECKBOX_COLUMNS:
-                return val
+                # 3-State Sort Order (Using the new X character)
+                order_map = {"☐": 0, "☒": 1, "☑": 2}
+                return order_map.get(val, -1)
+                
             elif col in ["Ngày đặt", "Ước ngày xong hàng"]:
                 if "_" in val: return datetime.max if not reverse else datetime.min
                 try:
                     return datetime.strptime(val, "%d/%m/%Y")
                 except ValueError:
                     return datetime.max if not reverse else datetime.min
+                    
             elif col in ["% thanh toán", "T/g SX"]:
                 try:
                     return float(val)
                 except ValueError:
                     return float('inf') if not reverse else -float('inf')
+                    
             elif col == "Trạng thái":
                 clean_status = val.replace("◀", "").replace("▶", "").strip()
                 if clean_status in LOGICAL_STATUS_ORDER:
@@ -224,6 +228,8 @@ class ProcurementApp:
 
     def on_tab_changed(self, event):
         if self.current_form_window and self.current_form_window.winfo_exists():
+            # Cleanly unbind mousewheel if closing abruptly via tab switch
+            self.current_form_window.unbind_all("<MouseWheel>")
             self.current_form_window.destroy()
 
         selected_tab = event.widget.select()
@@ -285,6 +291,9 @@ class ProcurementApp:
             
             name_str = vals[COLUMNS.index('Nhà CC')] 
             hanghoa_str = vals[COLUMNS.index('Hàng hóa')]
+            
+            if status_str == "Hoàn thành":
+                continue
             
             if "_" not in date_str and tgsx_str.isdigit():
                 try:
@@ -419,6 +428,13 @@ class ProcurementApp:
             row_list = list(row)
             method = row_list[method_idx]
             clean_status = row_list[status_idx]
+            
+            # Migrate old dash character to new X character if needed
+            for j, c in enumerate(COLUMNS):
+                if c in CHECKBOX_COLUMNS:
+                    if row_list[j] not in ["☐", "☒", "☑"]:
+                        row_list[j] = "☑" if row_list[j] in ["True", "☑", "1"] else "☐"
+
             row_list[status_idx] = self.format_status_for_display(clean_status, method)
             
             if clean_status == "Hoàn thành":
@@ -478,7 +494,15 @@ class ProcurementApp:
             if tree == self.tree_completed:
                 return
 
-            new_val = "☐" if current_values[col_index] == "☑" else "☑"
+            # Cycle through the new 3 states (Empty -> X -> Checked)
+            current_val = current_values[col_index]
+            if current_val == "☐":
+                new_val = "☒"
+            elif current_val == "☒":
+                new_val = "☑"
+            else:
+                new_val = "☐"
+            
             current_values[col_index] = new_val
             
             tree.item(row_id, values=current_values)
@@ -538,33 +562,30 @@ class ProcurementApp:
         col_index = int(col_id.replace('#', '')) - 1
         col_name = COLUMNS[col_index]
         
-        current_values = list(tree.item(row_id, "values"))
-        
-        method_index = COLUMNS.index("Phương thức VC")
-        current_method = current_values[method_index]
-        if col_name in DISABLED_FOR_TIEU_NGACH and self.is_tieu_ngach(current_method):
-            return 
-
+        # Disabled opening file explorer on checkboxes
         if col_name in CHECKBOX_COLUMNS:
-            if tree == self.tree_completed:
-                return
-
-            file_path = filedialog.askopenfilename(
-                title=f"Chọn file tài liệu cho: {col_name}",
-                filetypes=[("All Files", "*.*"), ("PDF Files", "*.pdf"), ("Images", "*.png;*.jpg;*.jpeg")]
-            )
-            if file_path:
-                current_values[col_index] = "☑"
-                tree.item(row_id, values=current_values)
-                
-                db_values = self.get_clean_db_values(current_values)
-                self.db_update(db_values[0], db_values)
             return
             
         if col_name == "Trạng thái":
             return
 
         self.open_form_window(item_id=row_id, source_tree=tree)
+
+    def toggle_form_cb(self, col_name):
+        """Helper to cycle checkbox state and colors in the form"""
+        v = self.form_vars[col_name]
+        w = self.form_widgets[col_name]
+        c = v.get()
+        
+        if c == "☐": 
+            v.set("☒")
+            w.config(fg="red")
+        elif c == "☒": 
+            v.set("☑")
+            w.config(fg="black")
+        else: 
+            v.set("☐")
+            w.config(fg="red")
 
     def update_field_states(self, *args):
         current_method = self.form_vars["Phương thức VC"].get()
@@ -573,12 +594,27 @@ class ProcurementApp:
         
         for col in DISABLED_FOR_TIEU_NGACH:
             if col in self.form_widgets:
-                self.form_widgets[col].configure(state=new_state)
-                if should_disable:
-                    if col in CHECKBOX_COLUMNS:
-                        self.form_vars[col].set(False)
+                if col in CHECKBOX_COLUMNS:
+                    if should_disable:
+                        self.form_vars[col].set("☐")
+                        self.form_widgets[col].unbind("<Button-1>")
+                        self.form_widgets[col].config(fg="#a0a0a0", cursor="arrow") # Grey out when disabled
                     else:
+                        self.form_widgets[col].bind("<Button-1>", lambda e, c=col: self.toggle_form_cb(c))
+                        color = "red" if self.form_vars[col].get() in ["☐", "☒"] else "black"
+                        self.form_widgets[col].config(fg=color, cursor="hand2")
+                else:
+                    self.form_widgets[col].configure(state=new_state)
+                    if should_disable:
                         self.form_vars[col].set("")
+                        
+        # Ensure non-disabled checkboxes are appropriately colored and bound
+        for col in CHECKBOX_COLUMNS:
+            if col not in DISABLED_FOR_TIEU_NGACH or not should_disable:
+                if col in self.form_widgets:
+                    self.form_widgets[col].bind("<Button-1>", lambda e, c=col: self.toggle_form_cb(c))
+                    color = "red" if self.form_vars[col].get() in ["☐", "☒"] else "black"
+                    self.form_widgets[col].config(fg=color, cursor="hand2")
                         
         if "Trạng thái" in self.form_vars:
             current_status = self.form_vars["Trạng thái"].get()
@@ -650,10 +686,18 @@ class ProcurementApp:
 
     def open_form_window(self, item_id=None, source_tree=None):
         if self.current_form_window and self.current_form_window.winfo_exists():
+            self.current_form_window.unbind_all("<MouseWheel>")
             self.current_form_window.destroy()
 
         form_win = tk.Toplevel(self.root)
         self.current_form_window = form_win
+
+        # Function to ensure mouse wheel bindings are safely cleared on close
+        def clean_close():
+            form_win.unbind_all("<MouseWheel>")
+            form_win.destroy()
+        
+        form_win.protocol("WM_DELETE_WINDOW", clean_close)
 
         is_editing = item_id is not None
         if is_editing:
@@ -662,15 +706,42 @@ class ProcurementApp:
         else:
             form_win.title("Nhập thông tin đơn hàng (New Order)")
             
-        form_win.geometry("500x880") 
-        form_win.columnconfigure(1, weight=1)
+        form_win.geometry("500x600") # Reduced height because it's now scrollable!
         
+        # Configure grid to hold scrollable area at top, fixed buttons at bottom
+        form_win.rowconfigure(0, weight=1)
+        form_win.columnconfigure(0, weight=1)
+
+        # -------------------------------------------------------------
+        # SCROLLABLE INPUT AREA
+        # -------------------------------------------------------------
+        canvas = tk.Canvas(form_win, highlightthickness=0)
+        scrollbar = ttk.Scrollbar(form_win, orient="vertical", command=canvas.yview)
+        
+        scrollable_frame = ttk.Frame(canvas)
+        scrollable_frame.columnconfigure(1, weight=1)
+        
+        canvas.grid(row=0, column=0, sticky="nsew")
+        scrollbar.grid(row=0, column=1, sticky="ns")
+        
+        canvas.configure(yscrollcommand=scrollbar.set)
+        canvas_window = canvas.create_window((0, 0), window=scrollable_frame, anchor="nw")
+        
+        scrollable_frame.bind("<Configure>", lambda e: canvas.configure(scrollregion=canvas.bbox("all")))
+        canvas.bind("<Configure>", lambda e: canvas.itemconfig(canvas_window, width=e.width))
+
+        # Enable mouse scrollwheel
+        def _on_mousewheel(event):
+            canvas.yview_scroll(int(-1*(event.delta/120)), "units")
+        form_win.bind_all("<MouseWheel>", _on_mousewheel)
+
         self.form_vars.clear()
         self.form_widgets.clear()
 
+        # Build Fields INSIDE scrollable_frame
         for i, col in enumerate(COLUMNS):
             label_text = col + " (*):" if col in ["Ngày đặt", "Nhà CC", "Hàng hóa", "Phương thức VC", "T/g SX"] else col + ":"
-            ttk.Label(form_win, text=label_text).grid(row=i, column=0, padx=15, pady=4, sticky="w")
+            ttk.Label(scrollable_frame, text=label_text).grid(row=i, column=0, padx=15, pady=4, sticky="w")
             
             if col == "ID":
                 var = tk.StringVar()
@@ -679,25 +750,33 @@ class ProcurementApp:
                 else:
                     new_id = datetime.now().strftime("%Y%m%d-%H%M")
                     var.set(new_id)
-                ent = ttk.Entry(form_win, textvariable=var, state="readonly")
+                ent = ttk.Entry(scrollable_frame, textvariable=var, state="readonly")
                 ent.grid(row=i, column=1, padx=15, pady=4, sticky="ew")
                 self.form_vars[col] = var
                 self.form_widgets[col] = ent
                 
             elif col in CHECKBOX_COLUMNS:
-                var = tk.BooleanVar()
+                var = tk.StringVar()
                 if is_editing:
-                    var.set(current_values[i] == "☑")
-                cb = ttk.Checkbutton(form_win, variable=var)
-                cb.grid(row=i, column=1, padx=15, pady=4, sticky="w")
+                    current_val = current_values[i]
+                    if current_val not in ["☐", "☒", "☑"]:
+                        current_val = "☑" if current_val in ["True", "☑", "1"] else "☐"
+                else:
+                    current_val = "☐"
+                var.set(current_val)
+                
+                # Checkbox label with styling logic handled in update_field_states
+                cb_label = tk.Label(scrollable_frame, textvariable=var, font=("Helvetica", 16), cursor="hand2")
+                cb_label.grid(row=i, column=1, padx=15, pady=4, sticky="w")
+                
                 self.form_vars[col] = var
-                self.form_widgets[col] = cb
+                self.form_widgets[col] = cb_label
                 
             elif col == "Phương thức VC":
                 var = tk.StringVar()
                 if is_editing:
                     var.set(current_values[i])
-                combo = ttk.Combobox(form_win, textvariable=var, values=SHIPPING_METHODS)
+                combo = ttk.Combobox(scrollable_frame, textvariable=var, values=SHIPPING_METHODS)
                 combo.grid(row=i, column=1, padx=15, pady=4, sticky="ew")
                 self.form_vars[col] = var
                 self.form_widgets[col] = combo
@@ -723,7 +802,7 @@ class ProcurementApp:
                     if 0 <= new_idx < len(statuses):
                         v.set(statuses[new_idx])
 
-                status_frame = ttk.Frame(form_win)
+                status_frame = ttk.Frame(scrollable_frame)
                 status_frame.grid(row=i, column=1, padx=15, pady=4, sticky="ew")
                 status_frame.columnconfigure(1, weight=1)
 
@@ -741,7 +820,7 @@ class ProcurementApp:
                 var = tk.StringVar()
                 if is_editing:
                     var.set(current_values[i] if current_values[i] else "")
-                ent = ttk.Entry(form_win, textvariable=var, state="readonly")
+                ent = ttk.Entry(scrollable_frame, textvariable=var, state="readonly")
                 ent.grid(row=i, column=1, padx=15, pady=4, sticky="ew")
                 self.form_vars[col] = var
                 self.form_widgets[col] = ent
@@ -753,7 +832,7 @@ class ProcurementApp:
                         var.set(current_values[i] if current_values[i] else "")
                     else:
                         var.set("")
-                ent = ttk.Entry(form_win, textvariable=var)
+                ent = ttk.Entry(scrollable_frame, textvariable=var)
                 ent.grid(row=i, column=1, padx=15, pady=4, sticky="ew")
                 self.form_vars[col] = var
                 self.form_widgets[col] = ent
@@ -771,8 +850,11 @@ class ProcurementApp:
         self.update_field_states()
         self.calculate_estimated_date()
 
+        # -------------------------------------------------------------
+        # FIXED BUTTON AREA (Pinned to the bottom of form_win)
+        # -------------------------------------------------------------
         btn_frame = ttk.Frame(form_win)
-        btn_frame.grid(row=len(COLUMNS), column=0, columnspan=2, pady=15)
+        btn_frame.grid(row=1, column=0, columnspan=2, pady=10)
 
         submit_btn = ttk.Button(
             btn_frame, 
@@ -799,6 +881,9 @@ class ProcurementApp:
             conn.commit()
             conn.close()
             source_tree.delete(item_id)
+            
+            # Clean close
+            window.unbind_all("<MouseWheel>")
             window.destroy()
             
             if self.notebook.tab(self.notebook.select(), "text") == "Gantt Chart":
@@ -844,9 +929,8 @@ class ProcurementApp:
         for col in COLUMNS:
             val = self.form_vars[col].get()
             if col in CHECKBOX_COLUMNS:
-                visual_val = "☑" if val else "☐"
-                clean_row_values.append(visual_val)
-                tree_display_values.append(visual_val)
+                clean_row_values.append(val)
+                tree_display_values.append(val)
             elif col == "Trạng thái":
                 clean_row_values.append(val)
                 tree_display_values.append(self.format_status_for_display(val, method_val))
@@ -870,6 +954,8 @@ class ProcurementApp:
             target_tree.insert("", tk.END, values=tree_display_values)
             self.db_insert(clean_row_values)
         
+        # Clean close
+        window.unbind_all("<MouseWheel>")
         window.destroy()
         
         if self.notebook.tab(self.notebook.select(), "text") == "Gantt Chart":
@@ -884,7 +970,6 @@ def main():
         
     style.map('TEntry', fieldbackground=[('disabled', '#e0e0e0'), ('readonly', '#f0f0f0')])
     style.map('TCombobox', fieldbackground=[('disabled', '#e0e0e0')])
-    style.map('TCheckbutton', indicatorcolor=[('disabled', '#e0e0e0')])
     style.configure('TNotebook', tabposition='sw')
         
     app = ProcurementApp(root)
