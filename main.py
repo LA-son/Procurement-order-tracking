@@ -26,7 +26,10 @@ class ProcurementApp:
         self.top_frame.grid(row=0, column=0, sticky="ew")
         
         self.add_btn = ttk.Button(self.top_frame, text="Thêm đơn hàng (Add Order)", command=self.open_form_window)
-        self.add_btn.pack(side="left")
+        self.add_btn.pack(side="left", padx=(0, 5))
+
+        self.test_notif_btn = ttk.Button(self.top_frame, text="Test Notification", command=self.open_test_notif_dialog)
+        self.test_notif_btn.pack(side="left")
 
         self.notebook = ttk.Notebook(self.root)
         self.notebook.grid(row=1, column=0, sticky="nsew")
@@ -42,6 +45,7 @@ class ProcurementApp:
         self.notebook.bind("<<NotebookTabChanged>>", self.on_tab_changed)
 
         self.current_form_window = None
+        self.notif_win = None # NEW: Tracker to ensure only 1 notification box exists
         self.form_vars = {}
         self.form_widgets = {}
 
@@ -53,7 +57,43 @@ class ProcurementApp:
         db.setup_database()
         self.load_data()
 
+        # Check notifications after 5 minutes
         self.root.after(300000, self.check_and_show_notifications)
+
+    def open_test_notif_dialog(self):
+        active_items = self.tree_active.get_children()
+        if not active_items: return 
+            
+        test_win = tk.Toplevel(self.root)
+        test_win.title("Test Notification")
+        test_win.geometry("350x150")
+        test_win.attributes("-topmost", True)
+        
+        ttk.Label(test_win, text="Chọn đơn hàng để Test Thông Báo:").pack(pady=10)
+        
+        order_choices = []
+        order_map = {}
+        
+        for item_id in active_items:
+            vals = self.tree_active.item(item_id, "values")
+            order_id = vals[COLUMNS.index("ID")]
+            name = vals[COLUMNS.index("Nhà CC")]
+            
+            display_str = f"{order_id} - {name}"
+            order_choices.append(display_str)
+            order_map[display_str] = {"id": order_id, "name": name, "stage": "TEST (Mô phỏng)"}
+            
+        combo = ttk.Combobox(test_win, values=order_choices, state="readonly", width=40)
+        combo.pack(pady=5)
+        if order_choices: combo.set(order_choices[0])
+            
+        def trigger_test():
+            selected = combo.get()
+            if selected in order_map:
+                self.display_notification_box([order_map[selected]])
+            test_win.destroy()
+            
+        ttk.Button(test_win, text="Hiện thông báo", command=trigger_test).pack(pady=10)
 
     def check_and_show_notifications(self):
         confirmed_set = db.get_confirmed_notifications()
@@ -83,21 +123,31 @@ class ProcurementApp:
                         elif today >= stage1_date:
                             if (order_id, "1/3") not in confirmed_set:
                                 pending_notifs.append({"id": order_id, "name": name, "stage": "1/3"})
-                except ValueError:
-                    pass
+                except ValueError: pass
         
-        if pending_notifs:
-            self.display_notification_box(pending_notifs)
+        if pending_notifs: self.display_notification_box(pending_notifs)
 
     def display_notification_box(self, pending_notifs):
-        notif_win = tk.Toplevel(self.root)
-        notif_win.title("Thông báo Tiến độ")
+        # NEW: Ensure only 1 notification box is open at a time
+        if self.notif_win and self.notif_win.winfo_exists():
+            self.notif_win.destroy()
+
+        self.notif_win = tk.Toplevel(self.root)
+        self.notif_win.title("Thông báo Tiến độ")
         
+        screen_width = self.root.winfo_screenwidth()
         screen_height = self.root.winfo_screenheight()
-        notif_win.geometry(f"300x500+20+{screen_height - 580}")
-        notif_win.attributes("-topmost", True)
         
-        view_frame = ttk.Frame(notif_win)
+        # NEW: Position Bottom Right
+        window_width = 300
+        window_height = 500
+        x_pos = screen_width - window_width - 20
+        y_pos = screen_height - window_height - 80 
+        
+        self.notif_win.geometry(f"{window_width}x{window_height}+{x_pos}+{y_pos}")
+        self.notif_win.attributes("-topmost", True)
+        
+        view_frame = ttk.Frame(self.notif_win)
         view_frame.pack(fill=tk.BOTH, expand=True, padx=10, pady=10)
         
         txt = tk.Text(view_frame, wrap=tk.WORD, font=("Helvetica", 10))
@@ -110,17 +160,19 @@ class ProcurementApp:
         txt.insert(tk.END, f"Cảnh báo Thời gian sản xuất:\n{'-'*30}\n\n")
         for n in pending_notifs:
             txt.insert(tk.END, f"• Nhà CC: {n['name']}\n  Đã đạt mốc: {n['stage']} thời gian\n\n")
-        
         txt.configure(state=tk.DISABLED)
         
-        btn_frame = ttk.Frame(notif_win)
+        btn_frame = ttk.Frame(self.notif_win)
         btn_frame.pack(fill=tk.X, pady=10, padx=10)
         
-        btn_snooze = ttk.Button(btn_frame, text="Tạm ẩn", command=notif_win.destroy)
+        btn_snooze = ttk.Button(btn_frame, text="Tạm ẩn", command=self.notif_win.destroy)
         btn_snooze.pack(side="left", expand=True, fill=tk.X, padx=5)
         
-        btn_confirm = ttk.Button(btn_frame, text="Xác nhận", command=lambda: self.confirm_notifications(pending_notifs, notif_win))
+        btn_confirm = ttk.Button(btn_frame, text="Xác nhận", command=lambda: self.confirm_notifications(pending_notifs, self.notif_win))
         btn_confirm.pack(side="right", expand=True, fill=tk.X, padx=5)
+
+        # NEW: Auto-close after 10 seconds (10000 milliseconds)
+        self.notif_win.after(10000, self.notif_win.destroy)
 
     def confirm_notifications(self, pending_notifs, window):
         db.save_confirmed_notifications(pending_notifs)
@@ -158,12 +210,9 @@ class ProcurementApp:
         return tree
 
     def treeview_sort_column(self, tree, col, reverse):
-        for c in COLUMNS:
-            tree.heading(c, text=HEADER_DISPLAY_NAMES.get(c, c))
-
+        for c in COLUMNS: tree.heading(c, text=HEADER_DISPLAY_NAMES.get(c, c))
         indicator = " ▼" if reverse else " ▲"
         tree.heading(col, text=HEADER_DISPLAY_NAMES.get(col, col) + indicator)
-
         data_list = [(tree.set(k, col), k) for k in tree.get_children('')]
 
         def sort_key(item):
@@ -171,8 +220,7 @@ class ProcurementApp:
             if val == "" or val == "☐": return "\uffff" if not reverse else "" 
 
             if col in CHECKBOX_COLUMNS:
-                order_map = {"☐": 0, "☒": 1, "☑": 2}
-                return order_map.get(val, -1)
+                return {"☐": 0, "☒": 1, "☑": 2}.get(val, -1)
             elif col in ["Ngày đặt", "Ước ngày xong hàng"]:
                 if "_" in val: return datetime.max if not reverse else datetime.min
                 try: return datetime.strptime(val, "%d/%m/%Y")
@@ -184,14 +232,10 @@ class ProcurementApp:
                 clean_status = val.replace("◀", "").replace("▶", "").strip()
                 if clean_status in LOGICAL_STATUS_ORDER: return LOGICAL_STATUS_ORDER.index(clean_status)
                 else: return 999 if not reverse else -1 
-            else:
-                return str(val).lower()
+            else: return str(val).lower()
 
         data_list.sort(key=sort_key, reverse=reverse)
-
-        for index, (val, k) in enumerate(data_list):
-            tree.move(k, '', index)
-
+        for index, (val, k) in enumerate(data_list): tree.move(k, '', index)
         tree.heading(col, command=lambda: self.treeview_sort_column(tree, col, not reverse))
 
     def on_tab_changed(self, event):
@@ -199,19 +243,14 @@ class ProcurementApp:
             self.current_form_window.unbind_all("<MouseWheel>")
             self.current_form_window.destroy()
 
-        selected_tab = event.widget.select()
-        tab_text = event.widget.tab(selected_tab, "text")
-        if tab_text == "Gantt Chart":
+        if event.widget.tab(event.widget.select(), "text") == "Gantt Chart":
             self.gantt.draw(self.tree_active, self.get_clean_db_values)
 
     def format_status_for_display(self, raw_status, method):
         statuses = STATUS_MAP.get(method, STATUS_MAP["Khác..."])
         if raw_status not in statuses: raw_status = statuses[0]
-            
         idx = statuses.index(raw_status)
-        left_arrow = "◀ " if idx > 0 else "  "
-        right_arrow = " ▶" if idx < len(statuses) - 1 else "  "
-        return f"{left_arrow}{raw_status}{right_arrow}"
+        return f"{'◀ ' if idx > 0 else '  '}{raw_status}{' ▶' if idx < len(statuses) - 1 else '  '}"
 
     def get_clean_db_values(self, treeview_values):
         clean_vals = list(treeview_values)
@@ -221,7 +260,6 @@ class ProcurementApp:
 
     def load_data(self):
         rows = db.get_all_orders()
-        
         for item in self.tree_active.get_children(): self.tree_active.delete(item)
         for item in self.tree_completed.get_children(): self.tree_completed.delete(item)
             
@@ -246,31 +284,23 @@ class ProcurementApp:
         self.treeview_sort_column(self.tree_active, "Trạng thái", False)
         self.treeview_sort_column(self.tree_completed, "Trạng thái", False)
 
-    def is_tieu_ngach(self, method_value):
-        return method_value in ["Tiểu ngạch bộ", "Tiểu ngạch bay"]
+    def is_tieu_ngach(self, method_value): return method_value in ["Tiểu ngạch bộ", "Tiểu ngạch bay"]
 
     def on_single_click(self, event):
         tree = event.widget
-        region = tree.identify_region(event.x, event.y)
-        if region != "cell": return
-            
-        row_id = tree.identify_row(event.y)
-        col_id = tree.identify_column(event.x)
-        
+        if tree.identify_region(event.x, event.y) != "cell": return
+        row_id, col_id = tree.identify_row(event.y), tree.identify_column(event.x)
         if not row_id or not col_id: return
             
         col_index = int(col_id.replace('#', '')) - 1
         col_name = COLUMNS[col_index]
-        
         current_values = list(tree.item(row_id, "values"))
         method_index = COLUMNS.index("Phương thức VC")
-        current_method = current_values[method_index]
         
-        if col_name in DISABLED_FOR_TIEU_NGACH and self.is_tieu_ngach(current_method): return 
+        if col_name in DISABLED_FOR_TIEU_NGACH and self.is_tieu_ngach(current_values[method_index]): return 
         
         if col_name in CHECKBOX_COLUMNS:
             if tree == self.tree_completed: return
-
             current_val = current_values[col_index]
             if current_val == "☐": new_val = "☒"
             elif current_val == "☒": new_val = "☑"
@@ -283,18 +313,13 @@ class ProcurementApp:
         elif col_name == "Trạng thái":
             bbox = tree.bbox(row_id, col_id)
             if bbox:
-                rel_x = event.x - bbox[0]
-                cell_width = bbox[2]
-                
-                clean_vals = self.get_clean_db_values(current_values)
-                raw_status = clean_vals[col_index]
-                method = clean_vals[method_index]
-                
+                raw_status = self.get_clean_db_values(current_values)[col_index]
+                method = current_values[method_index]
                 statuses = STATUS_MAP.get(method, STATUS_MAP["Khác..."])
                 if raw_status not in statuses: raw_status = statuses[0]
                 idx = statuses.index(raw_status)
                 
-                if rel_x < cell_width / 2: new_idx = max(0, idx - 1)
+                if (event.x - bbox[0]) < bbox[2] / 2: new_idx = max(0, idx - 1)
                 else: new_idx = min(len(statuses) - 1, idx + 1)
                     
                 if new_idx != idx:
@@ -306,42 +331,25 @@ class ProcurementApp:
                         tree.delete(row_id)
                         if new_status == "Hoàn thành": self.tree_completed.insert("", tk.END, values=current_values)
                         else: self.tree_active.insert("", tk.END, values=current_values)
-                    else:
-                        tree.item(row_id, values=current_values)
-                    
+                    else: tree.item(row_id, values=current_values)
                     db.update_order(current_values[0], self.get_clean_db_values(current_values))
 
     def on_double_click(self, event):
         tree = event.widget
-        region = tree.identify_region(event.x, event.y)
-        if region != "cell": return
-
-        row_id = tree.identify_row(event.y)
-        col_id = tree.identify_column(event.x)
+        if tree.identify_region(event.x, event.y) != "cell": return
+        row_id, col_id = tree.identify_row(event.y), tree.identify_column(event.x)
         if not row_id or not col_id: return
-
-        col_index = int(col_id.replace('#', '')) - 1
-        col_name = COLUMNS[col_index]
         
-        if col_name in CHECKBOX_COLUMNS: return
-        if col_name == "Trạng thái": return
-
+        col_name = COLUMNS[int(col_id.replace('#', '')) - 1]
+        if col_name in CHECKBOX_COLUMNS or col_name == "Trạng thái": return
         self.open_form_window(item_id=row_id, source_tree=tree)
 
     def toggle_form_cb(self, col_name):
-        v = self.form_vars[col_name]
-        w = self.form_widgets[col_name]
+        v, w = self.form_vars[col_name], self.form_widgets[col_name]
         c = v.get()
-        
-        if c == "☐": 
-            v.set("☒")
-            w.config(fg="red")
-        elif c == "☒": 
-            v.set("☑")
-            w.config(fg="black")
-        else: 
-            v.set("☐")
-            w.config(fg="red")
+        if c == "☐": v.set("☒"); w.config(fg="red")
+        elif c == "☒": v.set("☑"); w.config(fg="black")
+        else: v.set("☐"); w.config(fg="red")
 
     def update_field_states(self, *args):
         current_method = self.form_vars["Phương thức VC"].get()
@@ -357,8 +365,7 @@ class ProcurementApp:
                         self.form_widgets[col].config(fg="#a0a0a0", cursor="arrow") 
                     else:
                         self.form_widgets[col].bind("<Button-1>", lambda e, c=col: self.toggle_form_cb(c))
-                        color = "red" if self.form_vars[col].get() in ["☐", "☒"] else "black"
-                        self.form_widgets[col].config(fg=color, cursor="hand2")
+                        self.form_widgets[col].config(fg="red" if self.form_vars[col].get() in ["☐", "☒"] else "black", cursor="hand2")
                 else:
                     self.form_widgets[col].configure(state=new_state)
                     if should_disable: self.form_vars[col].set("")
@@ -367,48 +374,36 @@ class ProcurementApp:
             if col not in DISABLED_FOR_TIEU_NGACH or not should_disable:
                 if col in self.form_widgets:
                     self.form_widgets[col].bind("<Button-1>", lambda e, c=col: self.toggle_form_cb(c))
-                    color = "red" if self.form_vars[col].get() in ["☐", "☒"] else "black"
-                    self.form_widgets[col].config(fg=color, cursor="hand2")
+                    self.form_widgets[col].config(fg="red" if self.form_vars[col].get() in ["☐", "☒"] else "black", cursor="hand2")
                         
         if "Trạng thái" in self.form_vars:
             current_status = self.form_vars["Trạng thái"].get()
             valid_statuses = STATUS_MAP.get(current_method, STATUS_MAP["Khác..."])
-            if current_status not in valid_statuses:
-                self.form_vars["Trạng thái"].set(valid_statuses[0])
+            if current_status not in valid_statuses: self.form_vars["Trạng thái"].set(valid_statuses[0])
 
         if current_method and current_method not in ["Air", "Sea", "Khác..."]:
             if "Xuất xứ" in self.form_vars: self.form_vars["Xuất xứ"].set("TQ")
 
     def handle_date_keypress(self, event, entry_widget, var):
-        keysym = event.keysym
-        char = event.char
-        
+        keysym, char = event.keysym, event.char
         if keysym in ('Left', 'Right', 'Up', 'Down', 'Tab'): return
-            
         entry_widget.selection_clear()
-        cursor_pos = entry_widget.index(tk.INSERT)
-        current_text = var.get()
+        cursor_pos, current_text = entry_widget.index(tk.INSERT), var.get()
 
         if keysym == 'BackSpace':
             if cursor_pos > 0:
                 new_pos = cursor_pos - 1
                 if new_pos in (2, 5): new_pos -= 1
-                new_text = current_text[:new_pos] + '_' + current_text[new_pos+1:]
-                var.set(new_text)
+                var.set(current_text[:new_pos] + '_' + current_text[new_pos+1:])
                 entry_widget.icursor(new_pos)
             return "break"
         elif keysym == 'Delete':
-            if cursor_pos < 10 and cursor_pos not in (2, 5):
-                new_text = current_text[:cursor_pos] + '_' + current_text[cursor_pos+1:]
-                var.set(new_text)
+            if cursor_pos < 10 and cursor_pos not in (2, 5): var.set(current_text[:cursor_pos] + '_' + current_text[cursor_pos+1:])
             return "break"
         elif char.isdigit():
-            if cursor_pos in (2, 5):
-                cursor_pos += 1
-                entry_widget.icursor(cursor_pos)
+            if cursor_pos in (2, 5): cursor_pos += 1; entry_widget.icursor(cursor_pos)
             if cursor_pos < 10:
-                new_text = current_text[:cursor_pos] + char + current_text[cursor_pos+1:]
-                var.set(new_text)
+                var.set(current_text[:cursor_pos] + char + current_text[cursor_pos+1:])
                 new_pos = cursor_pos + 1
                 if new_pos in (2, 5): new_pos += 1
                 entry_widget.icursor(new_pos)
@@ -417,15 +412,11 @@ class ProcurementApp:
 
     def calculate_estimated_date(self, *args):
         if "Ngày đặt" not in self.form_vars or "T/g SX" not in self.form_vars or "Ước ngày xong hàng" not in self.form_vars: return
-        date_val = self.form_vars["Ngày đặt"].get()
-        tgsx_val = self.form_vars["T/g SX"].get().strip()
+        date_val, tgsx_val = self.form_vars["Ngày đặt"].get(), self.form_vars["T/g SX"].get().strip()
         try:
-            start_date = datetime.strptime(date_val, "%d/%m/%Y")
-            days_to_add = int(tgsx_val)
-            est_date = start_date + timedelta(days=days_to_add)
+            est_date = datetime.strptime(date_val, "%d/%m/%Y") + timedelta(days=int(tgsx_val))
             self.form_vars["Ước ngày xong hàng"].set(est_date.strftime("%d/%m/%Y"))
-        except ValueError:
-            self.form_vars["Ước ngày xong hàng"].set("")
+        except ValueError: self.form_vars["Ước ngày xong hàng"].set("")
 
     def open_form_window(self, item_id=None, source_tree=None):
         if self.current_form_window and self.current_form_window.winfo_exists():
@@ -435,44 +426,32 @@ class ProcurementApp:
         form_win = tk.Toplevel(self.root)
         self.current_form_window = form_win
 
-        def clean_close():
-            form_win.unbind_all("<MouseWheel>")
-            form_win.destroy()
-        
+        def clean_close(): form_win.unbind_all("<MouseWheel>"); form_win.destroy()
         form_win.protocol("WM_DELETE_WINDOW", clean_close)
 
         is_editing = item_id is not None
         if is_editing:
             form_win.title("Sửa thông tin đơn hàng (Edit Order)")
             current_values = self.get_clean_db_values(source_tree.item(item_id, "values"))
-        else:
-            form_win.title("Nhập thông tin đơn hàng (New Order)")
+        else: form_win.title("Nhập thông tin đơn hàng (New Order)")
             
         form_win.geometry("500x600") 
-        form_win.rowconfigure(0, weight=1)
-        form_win.columnconfigure(0, weight=1)
+        form_win.rowconfigure(0, weight=1); form_win.columnconfigure(0, weight=1)
 
         canvas = tk.Canvas(form_win, highlightthickness=0)
         scrollbar = ttk.Scrollbar(form_win, orient="vertical", command=canvas.yview)
-        
         scrollable_frame = ttk.Frame(canvas)
         scrollable_frame.columnconfigure(1, weight=1)
         
-        canvas.grid(row=0, column=0, sticky="nsew")
-        scrollbar.grid(row=0, column=1, sticky="ns")
-        
+        canvas.grid(row=0, column=0, sticky="nsew"); scrollbar.grid(row=0, column=1, sticky="ns")
         canvas.configure(yscrollcommand=scrollbar.set)
         canvas_window = canvas.create_window((0, 0), window=scrollable_frame, anchor="nw")
         
         scrollable_frame.bind("<Configure>", lambda e: canvas.configure(scrollregion=canvas.bbox("all")))
         canvas.bind("<Configure>", lambda e: canvas.itemconfig(canvas_window, width=e.width))
+        form_win.bind_all("<MouseWheel>", lambda event: canvas.yview_scroll(int(-1*(event.delta/120)), "units"))
 
-        def _on_mousewheel(event):
-            canvas.yview_scroll(int(-1*(event.delta/120)), "units")
-        form_win.bind_all("<MouseWheel>", _on_mousewheel)
-
-        self.form_vars.clear()
-        self.form_widgets.clear()
+        self.form_vars.clear(); self.form_widgets.clear()
 
         for i, col in enumerate(COLUMNS):
             label_text = col + " (*):" if col in ["Ngày đặt", "Nhà CC", "Hàng hóa", "Phương thức VC", "T/g SX"] else col + ":"
@@ -480,12 +459,10 @@ class ProcurementApp:
             
             if col == "ID":
                 var = tk.StringVar()
-                if is_editing: var.set(current_values[i])
-                else: var.set(datetime.now().strftime("%Y%m%d-%H%M"))
+                var.set(current_values[i] if is_editing else datetime.now().strftime("%Y%m%d-%H%M"))
                 ent = ttk.Entry(scrollable_frame, textvariable=var, state="readonly")
                 ent.grid(row=i, column=1, padx=15, pady=4, sticky="ew")
-                self.form_vars[col] = var
-                self.form_widgets[col] = ent
+                self.form_vars[col], self.form_widgets[col] = var, ent
                 
             elif col in CHECKBOX_COLUMNS:
                 var = tk.StringVar()
@@ -494,20 +471,16 @@ class ProcurementApp:
                     if current_val not in ["☐", "☒", "☑"]: current_val = "☑" if current_val in ["True", "☑", "1"] else "☐"
                 else: current_val = "☐"
                 var.set(current_val)
-                
                 cb_label = tk.Label(scrollable_frame, textvariable=var, font=("Helvetica", 16), cursor="hand2")
                 cb_label.grid(row=i, column=1, padx=15, pady=4, sticky="w")
-                
-                self.form_vars[col] = var
-                self.form_widgets[col] = cb_label
+                self.form_vars[col], self.form_widgets[col] = var, cb_label
                 
             elif col == "Phương thức VC":
                 var = tk.StringVar()
                 if is_editing: var.set(current_values[i])
                 combo = ttk.Combobox(scrollable_frame, textvariable=var, values=SHIPPING_METHODS)
                 combo.grid(row=i, column=1, padx=15, pady=4, sticky="ew")
-                self.form_vars[col] = var
-                self.form_widgets[col] = combo
+                self.form_vars[col], self.form_widgets[col] = var, combo
                 var.trace_add("write", self.update_field_states)
                 
             elif col == "Trạng thái":
@@ -515,13 +488,10 @@ class ProcurementApp:
                 method_idx = COLUMNS.index("Phương thức VC")
                 current_method = current_values[method_idx] if is_editing else SHIPPING_METHODS[0]
                 valid_statuses = STATUS_MAP.get(current_method, STATUS_MAP["Khác..."])
-                
-                if is_editing and current_values[i] in valid_statuses: var.set(current_values[i])
-                else: var.set(valid_statuses[0])
+                var.set(current_values[i] if is_editing and current_values[i] in valid_statuses else valid_statuses[0])
 
                 def cycle_status(direction, v=var):
-                    current = v.get()
-                    cmethod = self.form_vars["Phương thức VC"].get()
+                    current, cmethod = v.get(), self.form_vars["Phương thức VC"].get()
                     statuses = STATUS_MAP.get(cmethod, STATUS_MAP["Khác..."])
                     idx = statuses.index(current) if current in statuses else 0
                     new_idx = idx + direction
@@ -531,42 +501,31 @@ class ProcurementApp:
                 status_frame.grid(row=i, column=1, padx=15, pady=4, sticky="ew")
                 status_frame.columnconfigure(1, weight=1)
 
-                btn_left = ttk.Button(status_frame, text="◀", width=3, command=lambda: cycle_status(-1))
-                btn_left.grid(row=0, column=0)
-                status_ent = ttk.Entry(status_frame, textvariable=var, state="readonly", justify="center")
-                status_ent.grid(row=0, column=1, padx=5, sticky="ew")
-                btn_right = ttk.Button(status_frame, text="▶", width=3, command=lambda: cycle_status(1))
-                btn_right.grid(row=0, column=2)
-
-                self.form_vars[col] = var
-                self.form_widgets[col] = status_frame
+                ttk.Button(status_frame, text="◀", width=3, command=lambda: cycle_status(-1)).grid(row=0, column=0)
+                ttk.Entry(status_frame, textvariable=var, state="readonly", justify="center").grid(row=0, column=1, padx=5, sticky="ew")
+                ttk.Button(status_frame, text="▶", width=3, command=lambda: cycle_status(1)).grid(row=0, column=2)
+                self.form_vars[col], self.form_widgets[col] = var, status_frame
 
             elif col == "Ước ngày xong hàng":
                 var = tk.StringVar()
                 if is_editing: var.set(current_values[i] if current_values[i] else "")
                 ent = ttk.Entry(scrollable_frame, textvariable=var, state="readonly")
                 ent.grid(row=i, column=1, padx=15, pady=4, sticky="ew")
-                self.form_vars[col] = var
-                self.form_widgets[col] = ent
+                self.form_vars[col], self.form_widgets[col] = var, ent
                 
             else:
                 var = tk.StringVar()
-                if is_editing:
-                    if current_values[i] not in ("☑", "☐", "☒"): var.set(current_values[i] if current_values[i] else "")
-                    else: var.set("")
+                if is_editing: var.set(current_values[i] if current_values[i] not in ("☑", "☐", "☒") else "")
                 ent = ttk.Entry(scrollable_frame, textvariable=var)
                 ent.grid(row=i, column=1, padx=15, pady=4, sticky="ew")
-                self.form_vars[col] = var
-                self.form_widgets[col] = ent
+                self.form_vars[col], self.form_widgets[col] = var, ent
 
                 if col == "Ngày đặt":
                     if not is_editing or var.get() == "": var.set("__/__/____")
                     ent.bind('<Key>', lambda e, v=var, w=ent: self.handle_date_keypress(e, w, v))
                     ent.bind('<Control-v>', lambda e: "break")
                     var.trace_add("write", self.calculate_estimated_date)
-                    
-                if col == "T/g SX":
-                    var.trace_add("write", self.calculate_estimated_date)
+                if col == "T/g SX": var.trace_add("write", self.calculate_estimated_date)
 
         self.update_field_states()
         self.calculate_estimated_date()
@@ -574,85 +533,45 @@ class ProcurementApp:
         btn_frame = ttk.Frame(form_win)
         btn_frame.grid(row=1, column=0, columnspan=2, pady=10)
 
-        submit_btn = ttk.Button(
-            btn_frame, 
-            text="Lưu thay đổi" if is_editing else "Tạo mới (Submit)", 
-            command=lambda: self.save_data(form_win, item_id, source_tree)
-        )
-        submit_btn.pack(side="left", padx=5)
-
-        if is_editing:
-            delete_btn = ttk.Button(
-                btn_frame, 
-                text="Xóa đơn hàng", 
-                command=lambda: self.delete_data(form_win, item_id, source_tree)
-            )
-            delete_btn.pack(side="left", padx=5)
+        ttk.Button(btn_frame, text="Lưu thay đổi" if is_editing else "Tạo mới (Submit)", command=lambda: self.save_data(form_win, item_id, source_tree)).pack(side="left", padx=5)
+        if is_editing: ttk.Button(btn_frame, text="Xóa đơn hàng", command=lambda: self.delete_data(form_win, item_id, source_tree)).pack(side="left", padx=5)
 
     def delete_data(self, window, item_id, source_tree):
-        confirm = messagebox.askyesno("Xác nhận xóa", "Bạn có chắc chắn muốn xóa đơn hàng này?\nHành động này không thể hoàn tác.", parent=window)
-        if confirm:
-            db_id = source_tree.item(item_id, "values")[0]
-            db.delete_order(db_id)
+        if messagebox.askyesno("Xác nhận xóa", "Bạn có chắc chắn muốn xóa đơn hàng này?\nHành động này không thể hoàn tác.", parent=window):
+            db.delete_order(source_tree.item(item_id, "values")[0])
             source_tree.delete(item_id)
-            
             window.unbind_all("<MouseWheel>")
             window.destroy()
-            
-            if self.notebook.tab(self.notebook.select(), "text") == "Gantt Chart":
-                self.gantt.draw(self.tree_active, self.get_clean_db_values)
+            if self.notebook.tab(self.notebook.select(), "text") == "Gantt Chart": self.gantt.draw(self.tree_active, self.get_clean_db_values)
 
     def save_data(self, window, item_id, source_tree):
-        required_text_fields = ["Nhà CC", "Hàng hóa", "Phương thức VC"]
-        for req in required_text_fields:
-            if not self.form_vars[req].get().strip():
-                messagebox.showerror("Lỗi", f"Vui lòng nhập thông tin: {req}", parent=window)
-                return
+        for req in ["Nhà CC", "Hàng hóa", "Phương thức VC"]:
+            if not self.form_vars[req].get().strip(): return messagebox.showerror("Lỗi", f"Vui lòng nhập thông tin: {req}", parent=window)
 
         tgsx_val = self.form_vars["T/g SX"].get().strip()
-        if not tgsx_val:
-            messagebox.showerror("Lỗi", "Vui lòng nhập thông tin: T/g SX", parent=window)
-            return
-            
+        if not tgsx_val: return messagebox.showerror("Lỗi", "Vui lòng nhập thông tin: T/g SX", parent=window)
         try: int(tgsx_val)
-        except ValueError:
-            messagebox.showerror("Lỗi", "Cột 'T/g SX' phải là một số.", parent=window)
-            return
+        except ValueError: return messagebox.showerror("Lỗi", "Cột 'T/g SX' phải là số.", parent=window)
 
         date_val = self.form_vars["Ngày đặt"].get()
-        if date_val == "__/__/____" or "_" in date_val:
-            messagebox.showerror("Lỗi", "Vui lòng nhập đầy đủ Ngày đặt (DD/MM/YYYY).", parent=window)
-            return
-
+        if date_val == "__/__/____" or "_" in date_val: return messagebox.showerror("Lỗi", "Vui lòng nhập đầy đủ Ngày đặt (DD/MM/YYYY).", parent=window)
         try: datetime.strptime(date_val, "%d/%m/%Y")
-        except ValueError:
-            messagebox.showerror("Lỗi định dạng ngày", "Ngày không có thực.", parent=window)
-            return 
+        except ValueError: return messagebox.showerror("Lỗi định dạng ngày", "Ngày không có thực.", parent=window)
 
-        clean_row_values = []
-        tree_display_values = []
+        clean_row_values, tree_display_values = [], []
         method_val = self.form_vars["Phương thức VC"].get()
         
         for col in COLUMNS:
             val = self.form_vars[col].get()
-            if col in CHECKBOX_COLUMNS:
-                clean_row_values.append(val)
-                tree_display_values.append(val)
-            elif col == "Trạng thái":
-                clean_row_values.append(val)
-                tree_display_values.append(self.format_status_for_display(val, method_val))
-            else:
-                clean_row_values.append(val)
-                tree_display_values.append(val)
+            if col in CHECKBOX_COLUMNS: clean_row_values.append(val); tree_display_values.append(val)
+            elif col == "Trạng thái": clean_row_values.append(val); tree_display_values.append(self.format_status_for_display(val, method_val))
+            else: clean_row_values.append(val); tree_display_values.append(val)
         
-        new_status = clean_row_values[COLUMNS.index("Trạng thái")]
-        target_tree = self.tree_completed if new_status == "Hoàn thành" else self.tree_active
+        target_tree = self.tree_completed if clean_row_values[COLUMNS.index("Trạng thái")] == "Hoàn thành" else self.tree_active
 
         if item_id:
             if source_tree == target_tree: source_tree.item(item_id, values=tree_display_values)
-            else:
-                source_tree.delete(item_id)
-                target_tree.insert("", tk.END, values=tree_display_values)
+            else: source_tree.delete(item_id); target_tree.insert("", tk.END, values=tree_display_values)
             db.update_order(clean_row_values[0], clean_row_values)
         else:
             target_tree.insert("", tk.END, values=tree_display_values)
@@ -660,9 +579,7 @@ class ProcurementApp:
         
         window.unbind_all("<MouseWheel>")
         window.destroy()
-        
-        if self.notebook.tab(self.notebook.select(), "text") == "Gantt Chart":
-            self.gantt.draw(self.tree_active, self.get_clean_db_values)
+        if self.notebook.tab(self.notebook.select(), "text") == "Gantt Chart": self.gantt.draw(self.tree_active, self.get_clean_db_values)
 
 def main():
     root = tk.Tk()
