@@ -10,9 +10,12 @@ class NotificationManager:
         self.root = root
         self.tree_active = tree_active
         self.notif_win = None
+        self.pending_queue = []
+        self.is_showing = False
+        self.timer_id = None
         
-        # Check notifications after 5 minutes
-        self.root.after(300000, self.check_and_show_notifications)
+        # Check notifications after 1 minute (changed from 5 mins)
+        self.root.after(60000, self.check_and_show_notifications)
 
     def open_test_notif_dialog(self):
         active_items = self.tree_active.get_children()
@@ -44,14 +47,16 @@ class NotificationManager:
         def trigger_test():
             selected = combo.get()
             if selected in order_map:
-                self.display_notification_box([order_map[selected]])
+                self.pending_queue.append(order_map[selected])
+                if not self.is_showing:
+                    self.show_next_notification()
             test_win.destroy()
             
         ttk.Button(test_win, text="Hiện thông báo", command=trigger_test).pack(pady=10)
 
     def check_and_show_notifications(self):
         confirmed_set = db.get_confirmed_notifications()
-        pending_notifs = []
+        new_notifs = []
         today = datetime.now().date()
         date_format = "%d/%m/%Y"
         
@@ -73,15 +78,25 @@ class NotificationManager:
                         
                         if today >= stage2_date:
                             if (order_id, "2/3") not in confirmed_set:
-                                pending_notifs.append({"id": order_id, "name": name, "stage": "2/3"})
+                                new_notifs.append({"id": order_id, "name": name, "stage": "2/3"})
                         elif today >= stage1_date:
                             if (order_id, "1/3") not in confirmed_set:
-                                pending_notifs.append({"id": order_id, "name": name, "stage": "1/3"})
+                                new_notifs.append({"id": order_id, "name": name, "stage": "1/3"})
                 except ValueError: pass
         
-        if pending_notifs: self.display_notification_box(pending_notifs)
+        if new_notifs: 
+            self.pending_queue.extend(new_notifs)
+            if not self.is_showing:
+                self.show_next_notification()
 
-    def display_notification_box(self, pending_notifs):
+    def show_next_notification(self):
+        if not self.pending_queue:
+            self.is_showing = False
+            return
+            
+        self.is_showing = True
+        current_notif = self.pending_queue.pop(0)
+
         if self.notif_win and self.notif_win.winfo_exists():
             self.notif_win.destroy()
 
@@ -91,38 +106,47 @@ class NotificationManager:
         screen_width = self.root.winfo_screenwidth()
         screen_height = self.root.winfo_screenheight()
         
-        window_width, window_height = 300, 500
+        window_width, window_height = 300, 200
         x_pos, y_pos = screen_width - window_width - 20, screen_height - window_height - 80 
         
         self.notif_win.geometry(f"{window_width}x{window_height}+{x_pos}+{y_pos}")
         self.notif_win.attributes("-topmost", True)
         
-        view_frame = ttk.Frame(self.notif_win)
-        view_frame.pack(fill=tk.BOTH, expand=True, padx=10, pady=10)
+        # Container for the single notification
+        container = tk.Frame(self.notif_win, bd=2, relief="groove")
+        container.pack(fill=tk.BOTH, expand=True, padx=10, pady=10)
         
-        txt = tk.Text(view_frame, wrap=tk.WORD, font=("Helvetica", 10))
-        vsb = ttk.Scrollbar(view_frame, command=txt.yview)
-        txt.configure(yscrollcommand=vsb.set)
+        ttk.Label(container, text="Cảnh báo Thời gian sản xuất:", font=("Helvetica", 10, "bold")).pack(pady=(5,10))
         
-        txt.pack(side="left", fill=tk.BOTH, expand=True)
-        vsb.pack(side="right", fill="y")
+        # Display text without bullet points
+        info_text = f"Nhà CC: {current_notif['name']}\nĐã đạt mốc: {current_notif['stage']} thời gian"
+        ttk.Label(container, text=info_text, justify="left", font=("Helvetica", 10)).pack(padx=10, pady=5, anchor="w")
         
-        txt.insert(tk.END, f"Cảnh báo Thời gian sản xuất:\n{'-'*30}\n\n")
-        for n in pending_notifs:
-            txt.insert(tk.END, f"• Nhà CC: {n['name']}\n  Đã đạt mốc: {n['stage']} thời gian\n\n")
-        txt.configure(state=tk.DISABLED)
+        btn_frame = ttk.Frame(container)
+        btn_frame.pack(fill=tk.X, pady=10, padx=10, side="bottom")
+
+        def handle_action(action):
+            # Cancel the auto-destruct timer if user clicked a button
+            if self.timer_id:
+                self.notif_win.after_cancel(self.timer_id)
+                self.timer_id = None
+                
+            if action == "confirm":
+                db.save_confirmed_notifications([current_notif])
+                
+            self.notif_win.destroy()
+            
+            # If there are more notifications, wait 30 seconds before pushing the next one
+            if self.pending_queue:
+                self.root.after(30000, self.show_next_notification)
+            else:
+                self.is_showing = False
         
-        btn_frame = ttk.Frame(self.notif_win)
-        btn_frame.pack(fill=tk.X, pady=10, padx=10)
+        btn_delay = ttk.Button(btn_frame, text="Delay", command=lambda: handle_action("delay"))
+        btn_delay.pack(side="left", expand=True, fill=tk.X, padx=5)
         
-        btn_snooze = ttk.Button(btn_frame, text="Tạm ẩn", command=self.notif_win.destroy)
-        btn_snooze.pack(side="left", expand=True, fill=tk.X, padx=5)
-        
-        btn_confirm = ttk.Button(btn_frame, text="Xác nhận", command=lambda: self.confirm_notifications(pending_notifs, self.notif_win))
+        btn_confirm = ttk.Button(btn_frame, text="Confirm", command=lambda: handle_action("confirm"))
         btn_confirm.pack(side="right", expand=True, fill=tk.X, padx=5)
 
-        self.notif_win.after(10000, self.notif_win.destroy)
-
-    def confirm_notifications(self, pending_notifs, window):
-        db.save_confirmed_notifications(pending_notifs)
-        window.destroy()
+        # Auto-destruct triggers a "delay" action after 10 seconds
+        self.timer_id = self.notif_win.after(10000, lambda: handle_action("delay"))
