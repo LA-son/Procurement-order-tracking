@@ -46,3 +46,16 @@ HEADER_DISPLAY_NAMES = {
     "Tem NK": "TemNK",
     "Ảnh thùng": "Ảnh T."
 }
+
+# --- GLOBAL UTILITY FUNCTIONS ---
+def format_status_for_display(raw_status, method):
+    statuses = STATUS_MAP.get(method, STATUS_MAP["Khác..."])
+    if raw_status not in statuses: raw_status = statuses[0]
+    idx = statuses.index(raw_status)
+    return f"{'◀ ' if idx > 0 else '  '}{raw_status}{' ▶' if idx < len(statuses) - 1 else '  '}"
+
+def get_clean_db_values(treeview_values):
+    clean_vals = list(treeview_values)
+    status_idx = COLUMNS.index("Trạng thái")
+    clean_vals[status_idx] = clean_vals[status_idx].replace("◀", "").replace("▶", "").strip()
+    return clean_vals

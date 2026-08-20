@@ -5,7 +5,7 @@ import matplotlib.pyplot as plt
 from matplotlib.backends.backend_tkagg import FigureCanvasTkAgg, NavigationToolbar2Tk
 from matplotlib.figure import Figure
 import matplotlib.dates as mdates
-from config import COLUMNS, METHOD_COLORS
+from config import COLUMNS, METHOD_COLORS, get_clean_db_values
 
 class GanttChartManager:
     def __init__(self, parent_frame):
@@ -24,10 +24,8 @@ class GanttChartManager:
         self.cid_xlim = None
         self.cid_ylim = None
         
-        self.min_x = 0
-        self.max_x = 0
-        self.min_y = 0
-        self.max_y = 0
+        self.min_x = 0; self.max_x = 0
+        self.min_y = 0; self.max_y = 0
 
     def enforce_bounds(self, ax):
         if getattr(ax, '_enforcing_bounds', False): return
@@ -38,16 +36,14 @@ class GanttChartManager:
         
         dx = x1 - x0
         max_dx = self.max_x - self.min_x
-        if dx > max_dx:
-            x0, x1 = self.min_x, self.max_x
+        if dx > max_dx: x0, x1 = self.min_x, self.max_x
         else:
             if x0 < self.min_x: x0, x1 = self.min_x, x0 + dx
             elif x1 > self.max_x: x1, x0 = self.max_x, x1 - dx
                 
         dy = y0 - y1
         max_dy = self.min_y - self.max_y
-        if dy > max_dy:
-            y0, y1 = self.min_y, self.max_y
+        if dy > max_dy: y0, y1 = self.min_y, self.max_y
         else:
             if y1 < self.max_y: y1, y0 = self.max_y, y1 + dy
             elif y0 > self.min_y: y0, y1 = self.min_y, y0 - dy
@@ -56,9 +52,8 @@ class GanttChartManager:
         ax.set_ylim(y0, y1)
         ax._enforcing_bounds = False
 
-    def draw(self, tree_active, clean_db_values_func):
+    def draw(self, tree_active):
         self.ax.clear()
-        
         if self.cid_xlim: self.fig.canvas.mpl_disconnect(self.cid_xlim)
         if self.cid_ylim: self.fig.canvas.mpl_disconnect(self.cid_ylim)
         
@@ -71,7 +66,7 @@ class GanttChartManager:
             tgsx_str = vals[COLUMNS.index("T/g SX")]
             est_date_str = vals[COLUMNS.index("Ước ngày xong hàng")]
             method_str = vals[COLUMNS.index("Phương thức VC")]
-            status_str = clean_db_values_func(vals)[COLUMNS.index("Trạng thái")]
+            status_str = get_clean_db_values(vals)[COLUMNS.index("Trạng thái")]
             name_str = vals[COLUMNS.index('Nhà CC')] 
             hanghoa_str = vals[COLUMNS.index('Hàng hóa')]
             
@@ -106,21 +101,17 @@ class GanttChartManager:
         colors = [METHOD_COLORS.get(o["method"], "#4a90e2") for o in orders]
 
         self.ax.barh(y_positions, durations, left=starts, color=colors, height=50/55, align='center', edgecolor='black', linewidth=0.5)
-
         self.ax.invert_yaxis()
         self.ax.set_yticks([])
         
         today_num = mdates.date2num(datetime.now())
 
         for i, o in enumerate(orders):
-            start = mdates.date2num(o["start"])
-            dur = o["duration"]
+            start, dur = mdates.date2num(o["start"]), o["duration"]
             combined_text = f"{o['name']} - {o['hanghoa']} - {o['method']} - {o['status']}"
             bar_end = start + dur
             
-            if start < (today_num - 1) and bar_end > today_num: text_x = today_num - 0.5 
-            else: text_x = start + 0.2 
-            
+            text_x = today_num - 0.5 if start < (today_num - 1) and bar_end > today_num else start + 0.2 
             self.ax.text(text_x, i, combined_text, va='center', ha='left', fontsize=10, fontweight='bold', color='black')
 
         self.ax.xaxis_date()
@@ -132,17 +123,13 @@ class GanttChartManager:
         oldest_date = min(starts)
         furthest_date = max([s + d for s, d in zip(starts, durations)])
         
-        self.min_x = min(oldest_date, today_num) - 2
-        self.max_x = max(furthest_date, today_num + 30) + 5
-        self.min_y = len(orders) - 0.5
-        self.max_y = -0.5
+        self.min_x, self.max_x = min(oldest_date, today_num) - 2, max(furthest_date, today_num + 30) + 5
+        self.min_y, self.max_y = len(orders) - 0.5, -0.5
         
         self.cid_xlim = self.ax.callbacks.connect('xlim_changed', self.enforce_bounds)
         self.cid_ylim = self.ax.callbacks.connect('ylim_changed', self.enforce_bounds)
 
-        right_lim = min(self.max_x, today_num + 30) 
-        self.ax.set_xlim(left=today_num - 1, right=right_lim) 
-
+        self.ax.set_xlim(left=today_num - 1, right=min(self.max_x, today_num + 30)) 
         self.ax.set_xlabel('Timeline (Từng ngày)')
         self.ax.set_title('Biểu đồ Gantt Tiến độ Đơn hàng (Đang Hoạt Động)')
         self.ax.grid(True, axis='x', linestyle='-', alpha=0.3)

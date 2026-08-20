@@ -6,7 +6,6 @@ def setup_database():
     conn = sqlite3.connect(DB_NAME)
     cursor = conn.cursor()
     
-    # Orders Table
     cols_def = []
     for col in COLUMNS:
         if col == "ID":
@@ -15,7 +14,6 @@ def setup_database():
             cols_def.append(f'"{col}" TEXT')
     cursor.execute(f"CREATE TABLE IF NOT EXISTS orders ({', '.join(cols_def)})")
     
-    # Notifications Table
     create_notif_sql = """
     CREATE TABLE IF NOT EXISTS notifications (
         order_id TEXT, 
